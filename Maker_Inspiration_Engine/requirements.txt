@@ -1,0 +1,5 @@
+sentence-transformers==3.4.1
+qdrant-client==1.13.3
+datasets==3.4.1
+beautifulsoup4==4.13.4
+lxml==5.3.2

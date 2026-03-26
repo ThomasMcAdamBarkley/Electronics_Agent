@@ -1,0 +1,35 @@
+# ── Data ──────────────────────────────────────────────────────────────────────
+# Raw source datasets (downloaded via download_dataset.py / HuggingFace)
+Electronics_Review_RAG/data/raw/
+*.csv
+
+# Generated artefacts — rebuild with `docker compose run --rm sentiment-db`
+Electronics_Review_RAG/data/processed/*.db
+
+# ── Environment ───────────────────────────────────────────────────────────────
+.env
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# ── Jupyter ───────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+
+# ── Docker ────────────────────────────────────────────────────────────────────
+*.tar
+
+# ── Editor / OS ───────────────────────────────────────────────────────────────
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ── Claude Code local settings ────────────────────────────────────────────────
+.claude/

@@ -1,0 +1,110 @@
+# ── Electronics Agent — full stack orchestration ──────────────────────────────
+#
+# Services
+#   qdrant            — Qdrant vector DB (Hackaday project embeddings)
+#   ingestion-worker  — One-shot: embeds nick007x/hackaday-posts into Qdrant
+#   sentiment-db      — One-shot: processes Electronics reviews → SQLite
+#   chat-agent        — FastAPI Maker Sales Agent, served on host:8100
+#
+# Quick start
+#   cp .env.example .env          # fill in OLLAMA_URL / OLLAMA_MODEL
+#   docker compose up -d qdrant
+#   docker compose run --rm sentiment-db      # generate processed_sentiment.db
+#   docker compose run --rm ingestion-worker  # embed Hackaday projects (takes ~1 hr CPU)
+#   docker compose up -d chat-agent
+#   open http://localhost:8100
+# ──────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── 1. Qdrant vector store ─────────────────────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: maker_qdrant
+    restart: unless-stopped
+    networks:
+      - agent_net
+    volumes:
+      - qdrant_data:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__HTTP_PORT: "6333"
+      QDRANT__SERVICE__GRPC_PORT: "6334"
+      QDRANT__LOG_LEVEL: "INFO"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── 2. Sentiment DB (one-shot) ─────────────────────────────────────────────
+  # Processes the raw electronics reviews CSV into processed_sentiment.db.
+  # Prerequisites: run `python Electronics_Review_RAG/download_dataset.py` first
+  #   to populate Electronics_Review_RAG/data/raw/electronics_reviews.csv
+  sentiment-db:
+    build:
+      context: ./Electronics_Review_RAG
+      dockerfile: Dockerfile
+    container_name: sentiment_db_runner
+    restart: "no"
+    networks:
+      - agent_net
+    volumes:
+      - ./Electronics_Review_RAG/data/raw:/data/raw:ro
+      - ./Electronics_Review_RAG/data/processed:/data/processed
+
+  # ── 3. Hackaday ingestion worker (one-shot) ────────────────────────────────
+  # Streams nick007x/hackaday-posts from HuggingFace, embeds with
+  # all-MiniLM-L6-v2, and upserts into Qdrant. Takes ~45-60 min on CPU.
+  ingestion-worker:
+    build:
+      context: ./Maker_Inspiration_Engine
+      dockerfile: Dockerfile
+    container_name: maker_ingestion_worker
+    restart: "no"
+    networks:
+      - agent_net
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    environment:
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      COLLECTION_NAME: ${COLLECTION_NAME:-hackaday_projects}
+      BATCH_SIZE: "100"
+      HF_DATASETS_CACHE: "/cache/hf"
+      SENTENCE_TRANSFORMERS_HOME: "/cache/st"
+    volumes:
+      - model_cache:/cache
+
+  # ── 4. Chat agent ──────────────────────────────────────────────────────────
+  chat-agent:
+    build:
+      context: ./Affiliate_Chat_Agent
+      dockerfile: Dockerfile
+    container_name: maker_chat_agent
+    restart: unless-stopped
+    networks:
+      - agent_net
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    ports:
+      - "8100:8000"
+    volumes:
+      - ./Electronics_Review_RAG/data/processed:/data/processed:ro
+    environment:
+      QDRANT_URL:      ${QDRANT_URL:-http://qdrant:6333}
+      COLLECTION_NAME: ${COLLECTION_NAME:-hackaday_projects}
+      SQLITE_PATH:     "/data/processed/processed_sentiment.db"
+      OLLAMA_URL:      ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL:    ${OLLAMA_MODEL:-llama3.2:3b}
+      EMBED_MODEL:     ${EMBED_MODEL:-all-MiniLM-L6-v2}
+      TOP_K_PROJECTS:  ${TOP_K_PROJECTS:-5}
+      FUZZ_THRESHOLD:  ${FUZZ_THRESHOLD:-55}
+
+volumes:
+  qdrant_data:
+  model_cache:
+
+networks:
+  agent_net:
+    driver: bridge

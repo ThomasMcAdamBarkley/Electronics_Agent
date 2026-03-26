@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Maker Agent</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'] },
+          colors: {
+            brand: { DEFAULT: '#00d4aa', dark: '#00a882' },
+            surface: { DEFAULT: '#12141f', card: '#1a1d2e', border: '#252840' },
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'JetBrains Mono', monospace; }
+    .chat-scroll::-webkit-scrollbar { width: 4px; }
+    .chat-scroll::-webkit-scrollbar-track { background: transparent; }
+    .chat-scroll::-webkit-scrollbar-thumb { background: #252840; border-radius: 2px; }
+    .score-bar-fill { transition: width 0.6s ease; }
+    @keyframes fadeUp { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+    .fade-up { animation: fadeUp 0.3s ease forwards; }
+    @keyframes pulse-dot { 0%,80%,100% { transform:scale(0); } 40% { transform:scale(1); } }
+    .typing span { display:inline-block; width:6px; height:6px; background:#00d4aa; border-radius:50%; margin:0 2px; animation:pulse-dot 1.2s infinite ease-in-out; }
+    .typing span:nth-child(2) { animation-delay:.2s; }
+    .typing span:nth-child(3) { animation-delay:.4s; }
+  </style>
+</head>
+<body class="dark bg-[#0c0e1a] text-gray-200 h-full flex flex-col">
+
+<!-- ── Header ──────────────────────────────────────────────────────────────── -->
+<header class="border-b border-surface-border px-6 py-3 flex items-center justify-between shrink-0">
+  <div class="flex items-center gap-3">
+    <span class="text-brand font-bold text-lg tracking-tight">⚡ MAKER AGENT</span>
+    <span class="text-xs text-gray-500 hidden sm:block">Hackaday × Community Reviews → Hardware BOM</span>
+  </div>
+  <div id="statusDot" class="flex items-center gap-2 text-xs text-gray-500">
+    <span class="w-2 h-2 rounded-full bg-gray-600 inline-block" id="dot"></span>
+    <span id="statusLabel">connecting...</span>
+  </div>
+</header>
+
+<!-- ── Chat window ─────────────────────────────────────────────────────────── -->
+<div class="flex-1 overflow-y-auto chat-scroll px-4 py-6 space-y-6" id="chatWindow">
+
+  <!-- Welcome -->
+  <div class="flex gap-3 fade-up" id="welcome">
+    <div class="w-7 h-7 rounded bg-brand/20 flex items-center justify-center text-brand text-xs shrink-0 mt-0.5">A</div>
+    <div class="bg-surface-card border border-surface-border rounded p-4 max-w-xl text-sm text-gray-300 leading-relaxed">
+      <p class="text-brand font-semibold mb-1">Maker Sales Agent online.</p>
+      <p>Describe a project or component you want to build. I'll search Hackaday for matching projects and return a Bill of Materials with community-rated parts.</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button onclick="fillExample(this)" class="example text-xs border border-surface-border text-gray-400 px-3 py-1.5 hover:border-brand hover:text-brand transition-colors">motion-activated LED strip</button>
+        <button onclick="fillExample(this)" class="example text-xs border border-surface-border text-gray-400 px-3 py-1.5 hover:border-brand hover:text-brand transition-colors">ESP32 wireless sensor</button>
+        <button onclick="fillExample(this)" class="example text-xs border border-surface-border text-gray-400 px-3 py-1.5 hover:border-brand hover:text-brand transition-colors">CNC stepper controller</button>
+        <button onclick="fillExample(this)" class="example text-xs border border-surface-border text-gray-400 px-3 py-1.5 hover:border-brand hover:text-brand transition-colors">Raspberry Pi retro console</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ── Input bar ───────────────────────────────────────────────────────────── -->
+<div class="border-t border-surface-border px-4 py-3 shrink-0">
+  <div class="flex gap-2 max-w-4xl mx-auto">
+    <input
+      id="queryInput"
+      type="text"
+      placeholder="Describe what you want to build..."
+      autocomplete="off"
+      class="flex-1 bg-surface-card border border-surface-border text-gray-200 placeholder-gray-600 px-4 py-2.5 text-sm outline-none focus:border-brand transition-colors"
+      onkeydown="if(event.key==='Enter') sendMessage()"
+    >
+    <button
+      id="sendBtn"
+      onclick="sendMessage()"
+      class="bg-brand text-black font-bold px-5 py-2.5 text-sm hover:bg-brand-dark transition-colors disabled:opacity-40 disabled:cursor-not-allowed tracking-wide"
+    >
+      SEND ▶
+    </button>
+  </div>
+</div>
+
+
+<script>
+const chatWindow = document.getElementById('chatWindow');
+const input      = document.getElementById('queryInput');
+const sendBtn    = document.getElementById('sendBtn');
+
+// ── Status dot ────────────────────────────────────────────────────────────────
+async function checkHealth() {
+  try {
+    const r = await fetch('/health');
+    if (r.ok) {
+      const d = await r.json();
+      document.getElementById('dot').className = 'w-2 h-2 rounded-full bg-brand inline-block';
+      document.getElementById('statusLabel').textContent = `${d.products.toLocaleString()} products indexed`;
+    }
+  } catch { /* stays grey */ }
+}
+checkHealth();
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function fillExample(el) { input.value = el.textContent; input.focus(); }
+
+function scrollBottom() { chatWindow.scrollTo({ top: chatWindow.scrollHeight, behavior: 'smooth' }); }
+
+function diffBadge(d) {
+  const l = (d || '').toLowerCase();
+  if (l.includes('begin'))  return `<span class="text-xs font-bold px-2 py-0.5 bg-emerald-950 text-emerald-400 border border-emerald-700 uppercase tracking-wide">Beginner</span>`;
+  if (l.includes('advan'))  return `<span class="text-xs font-bold px-2 py-0.5 bg-red-950 text-red-400 border border-red-700 uppercase tracking-wide">Advanced</span>`;
+  return `<span class="text-xs font-bold px-2 py-0.5 bg-amber-950 text-amber-400 border border-amber-600 uppercase tracking-wide">Intermediate</span>`;
+}
+
+function scoreBar(score) {
+  const pct = Math.round((score || 0) * 100);
+  const color = pct >= 70 ? '#34d399' : pct >= 45 ? '#fbbf24' : '#f87171';
+  return `
+    <div class="flex items-center gap-2">
+      <div class="w-20 h-1.5 bg-surface-border rounded-full overflow-hidden">
+        <div class="score-bar-fill h-full rounded-full" style="width:${pct}%;background:${color}"></div>
+      </div>
+      <span class="text-xs text-gray-400">${pct}%</span>
+    </div>`;
+}
+
+// ── Render receipt card ───────────────────────────────────────────────────────
+function renderReceipt(data) {
+  const r     = data.receipt;
+  const title = r.project_url
+    ? `<a href="${r.project_url}" target="_blank" class="text-brand hover:underline font-bold">${r.project_title}</a>`
+    : `<span class="text-brand font-bold">${r.project_title}</span>`;
+
+  const notes = (r.build_notes || '')
+    .split('\n')
+    .map(l => l.replace(/^[-•▸*]\s*/, '').trim())
+    .filter(Boolean)
+    .map(l => `<li class="flex gap-2"><span class="text-brand shrink-0">▸</span><span>${l}</span></li>`)
+    .join('');
+
+  const bomRows = (r.components || []).map(c => {
+    const kw = c.top_keywords?.length
+      ? `<div class="text-gray-600 text-xs mt-0.5">${c.top_keywords.join(' · ')}</div>` : '';
+    const hasData = c.reliability_score > 0;
+    const score   = hasData ? scoreBar(c.reliability_score) : `<span class="text-xs text-gray-600">no data</span>`;
+    const reviews = hasData ? `<div class="text-gray-600 text-xs">${c.review_count.toLocaleString()} reviews</div>` : '';
+    return `
+      <tr class="border-b border-surface-border last:border-0 hover:bg-white/[0.02] transition-colors">
+        <td class="px-4 py-3 align-top">
+          <div class="text-gray-200 font-semibold text-sm">${c.part_name}</div>
+          ${c.product_name !== c.part_name ? `<div class="text-gray-500 text-xs mt-0.5">${c.product_name}</div>` : ''}
+          ${kw}
+        </td>
+        <td class="px-4 py-3 align-top">
+          ${score}
+          ${reviews}
+        </td>
+        <td class="px-4 py-3 align-top">
+          <a href="${c.amazon_search_url}" target="_blank"
+             class="text-xs font-bold text-[#7c6af7] hover:text-brand transition-colors whitespace-nowrap">
+            Buy Now ↗
+          </a>
+        </td>
+      </tr>`;
+  }).join('');
+
+  return `
+    <div class="flex gap-3 fade-up">
+      <div class="w-7 h-7 rounded bg-brand/20 flex items-center justify-center text-brand text-xs shrink-0 mt-0.5">A</div>
+      <div class="bg-surface-card border border-surface-border rounded overflow-hidden w-full max-w-2xl">
+
+        <!-- Card header -->
+        <div class="border-b border-surface-border px-4 py-3">
+          <div class="text-xs text-gray-500 uppercase tracking-widest mb-1">Project Match</div>
+          <div class="text-sm">${title}</div>
+          <div class="mt-2">${diffBadge(r.estimated_difficulty)}</div>
+        </div>
+
+        <!-- Summary + Why -->
+        <div class="px-4 py-3 space-y-3 border-b border-surface-border">
+          <div>
+            <div class="text-xs text-gray-500 uppercase tracking-widest mb-1">Project Summary</div>
+            <p class="text-sm text-gray-300 leading-relaxed">${r.project_summary}</p>
+          </div>
+          <div>
+            <div class="text-xs text-gray-500 uppercase tracking-widest mb-1">Why Build This</div>
+            <p class="text-sm text-[#a78bfa] italic leading-relaxed">${r.why_build_this}</p>
+          </div>
+        </div>
+
+        <!-- BOM table -->
+        ${bomRows ? `
+        <div class="border-b border-surface-border">
+          <div class="px-4 pt-3 pb-1 text-xs text-gray-500 uppercase tracking-widest">Bill of Materials</div>
+          <table class="w-full">
+            <thead>
+              <tr class="border-b border-surface-border">
+                <th class="px-4 py-2 text-left text-xs text-gray-600 font-normal uppercase tracking-wider">Component</th>
+                <th class="px-4 py-2 text-left text-xs text-gray-600 font-normal uppercase tracking-wider">Sentiment Score</th>
+                <th class="px-4 py-2 text-left text-xs text-gray-600 font-normal uppercase tracking-wider">Buy</th>
+              </tr>
+            </thead>
+            <tbody>${bomRows}</tbody>
+          </table>
+        </div>` : ''}
+
+        <!-- Build notes -->
+        ${notes ? `
+        <div class="px-4 py-3">
+          <div class="text-xs text-gray-500 uppercase tracking-widest mb-2">Build Notes</div>
+          <ul class="space-y-1.5 text-sm text-gray-300">${notes}</ul>
+        </div>` : ''}
+
+        <!-- Query echo -->
+        <div class="px-4 py-2 border-t border-surface-border">
+          <span class="text-xs text-gray-600">Query: </span>
+          <span class="text-xs text-gray-400">${data.query}</span>
+        </div>
+
+      </div>
+    </div>`;
+}
+
+// ── User bubble ───────────────────────────────────────────────────────────────
+function userBubble(msg) {
+  return `
+    <div class="flex justify-end fade-up">
+      <div class="bg-brand/10 border border-brand/30 text-brand text-sm px-4 py-2.5 max-w-md">
+        ${msg}
+      </div>
+    </div>`;
+}
+
+// ── Typing indicator ──────────────────────────────────────────────────────────
+function typingIndicator() {
+  const el = document.createElement('div');
+  el.id = 'typing';
+  el.className = 'flex gap-3 fade-up';
+  el.innerHTML = `
+    <div class="w-7 h-7 rounded bg-brand/20 flex items-center justify-center text-brand text-xs shrink-0 mt-0.5">A</div>
+    <div class="bg-surface-card border border-surface-border rounded px-4 py-3">
+      <div class="typing"><span></span><span></span><span></span></div>
+    </div>`;
+  return el;
+}
+
+// ── Send message ──────────────────────────────────────────────────────────────
+async function sendMessage() {
+  const msg = input.value.trim();
+  if (!msg || sendBtn.disabled) return;
+
+  // Append user bubble
+  chatWindow.insertAdjacentHTML('beforeend', userBubble(msg));
+  input.value = '';
+  sendBtn.disabled = true;
+
+  // Append typing indicator
+  const typing = typingIndicator();
+  chatWindow.appendChild(typing);
+  scrollBottom();
+
+  try {
+    const res = await fetch('/chat', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ message: msg }),
+    });
+
+    typing.remove();
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      chatWindow.insertAdjacentHTML('beforeend', `
+        <div class="flex gap-3 fade-up">
+          <div class="w-7 h-7 rounded bg-red-900/30 flex items-center justify-center text-red-400 text-xs shrink-0">!</div>
+          <div class="bg-red-950/40 border border-red-900 text-red-400 text-sm px-4 py-3 rounded max-w-lg">
+            ${err.detail || 'Unknown error'}
+          </div>
+        </div>`);
+    } else {
+      const data = await res.json();
+      chatWindow.insertAdjacentHTML('beforeend', renderReceipt(data));
+    }
+  } catch (e) {
+    typing.remove();
+    chatWindow.insertAdjacentHTML('beforeend', `
+      <div class="flex gap-3 fade-up">
+        <div class="w-7 h-7 rounded bg-red-900/30 flex items-center justify-center text-red-400 text-xs shrink-0">!</div>
+        <div class="bg-red-950/40 border border-red-900 text-red-400 text-sm px-4 py-3 rounded max-w-lg">
+          Network error: ${e.message}
+        </div>
+      </div>`);
+  } finally {
+    sendBtn.disabled = false;
+    scrollBottom();
+    input.focus();
+  }
+}
+</script>
+
+</body>
+</html>

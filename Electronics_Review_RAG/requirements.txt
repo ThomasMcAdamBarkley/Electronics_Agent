@@ -1,0 +1,9 @@
+pandas==2.2.2
+spacy==3.7.5
+textblob==0.18.0
+datasets==2.20.0
+huggingface_hub==0.24.5
+tqdm==4.66.5
+notebook==7.2.1
+nbconvert==7.16.4
+ipykernel==6.29.5
